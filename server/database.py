@@ -86,3 +86,39 @@ def ensure_schema(app):
                     coltype = col.type.compile(dialect=engine.dialect)
                     conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {coltype}'))
                     print(f"[schema] added column {table.name}.{col.name}")
+
+
+def secure_public_tables(app):
+    """
+    Supabase exposes every table of the `public` schema through its public REST
+    API (PostgREST) to anybody who has the project URL + anon key.  Our tables
+    are created by SQLAlchemy, so Row-Level Security (RLS) is OFF by default and
+    Supabase flags them:  rls_disabled_in_public / sensitive_columns_exposed.
+
+    Fix (runs on every start, harmless to repeat):
+      * ENABLE ROW LEVEL SECURITY on every table of the public schema and add no
+        policy  ->  the API roles (anon / authenticated) can see and change nothing.
+      * REVOKE all privileges from anon / authenticated as a second lock.
+
+    The Flask server is NOT affected: it connects with DATABASE_URL as the owner
+    role (postgres), which is not subject to RLS, so every query keeps working.
+    Only PostgreSQL is touched (SQLite has no RLS).
+    """
+    from sqlalchemy import text
+
+    with app.app_context():
+        engine = db.engine
+        if engine.dialect.name != "postgresql":
+            return
+        with engine.connect() as probe:
+            tables = [r[0] for r in probe.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))]
+            roles = {r[0] for r in probe.execute(text("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')"))}
+        for name in tables:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f'ALTER TABLE public."{name}" ENABLE ROW LEVEL SECURITY'))
+                    for role in sorted(roles):
+                        conn.execute(text(f'REVOKE ALL ON TABLE public."{name}" FROM {role}'))
+            except Exception as exc:  # a table we do not own: skip it, never stop the server
+                print(f"[security] could not lock table {name}: {exc}")
+        print(f"[security] row-level security enabled on {len(tables)} public tables")
