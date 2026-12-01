@@ -8,7 +8,7 @@ Flask application that coordinates federated training between browser clients.
   * legacy routes   - /register, /clients, /global-model, /submit-update, ...
                       kept as thin wrappers so older tools / tests still work.
 
-All coordination state is stored in the database (see py), so the
+All coordination state is stored in the database (see fl_service.py), so the
 server is correct with several gunicorn workers and recovers after a restart.
 """
 
@@ -19,6 +19,7 @@ import os
 import sys
 import traceback
 import uuid
+from datetime import datetime
 from functools import wraps
 
 from flask import Flask, Response, g, jsonify, request
@@ -31,16 +32,9 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from server import data_service, model_spec, weight_codec
+from server import data_service, fl_service, model_spec, weight_codec
 from server.api_errors import ApiError, bad_request, forbidden, not_found, unauthorized
-from server.database import db, ensure_schema, init_db, secure_public_tables
-from server.services.clients import join_session, leave_session, set_client_state
-from server.services.common import get_session, latest_round, live_clients
-from server.services.config import DEFAULT_CONFIG, normalize_config
-from server.services.overview import model_info, session_overview
-from server.services.sessions import joinable_summary, latest_session
-from server.services.updates import submit_update
-from server.services.views import client_shard_payload, current_round_view, global_model_payload
+from server.database import db, ensure_schema, init_db
 from server.models import (
     AggregationConfig,
     Client,
@@ -70,7 +64,6 @@ migrate = Migrate(app, db)
 # old code only called db.create_all() under `if __name__ == "__main__"`).
 try:
     ensure_schema(app)
-    secure_public_tables(app)
 except Exception as _exc:  # pragma: no cover
     print(f"[schema] WARNING: could not verify schema at start-up: {_exc}")
 
@@ -167,11 +160,11 @@ def _client_public(client: Client, include_token=False):
 def _session_for_metrics():
     sid = request.args.get("session_id")
     if sid:
-        sess = get_session(sid)
+        sess = fl_service.get_session(sid)
         if sess is None:
             raise not_found("Session not found", "session_not_found")
         return sess
-    return latest_session()
+    return fl_service.latest_session()
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -215,7 +208,7 @@ def api_join():
     sid = body.get("session_id")
     if sid is not None and not isinstance(sid, str):
         raise bad_request("session_id must be a string", "session_id")
-    result = join_session(body.get("config"), info, mode=mode, session_id=sid)
+    result = fl_service.join_session(body.get("config"), info, mode=mode, session_id=sid)
     sess, client = result["session"], result["client"]
     return (
         jsonify(
@@ -235,7 +228,7 @@ def api_join():
 @require_client
 def api_leave():
     body = request.get_json(silent=True, force=True) or {}
-    leave_session(g.client, str(body.get("reason", "left"))[:100] if isinstance(body, dict) else "left")
+    fl_service.leave_session(g.client, str(body.get("reason", "left"))[:100] if isinstance(body, dict) else "left")
     return jsonify({"message": "Left session"}), 200
 
 
@@ -243,7 +236,7 @@ def api_leave():
 @require_client
 def api_client_status():
     body = json_body()
-    set_client_state(g.client, body.get("state"))
+    fl_service.set_client_state(g.client, body.get("state"))
     return jsonify({"message": "Status updated", "status": g.client.status}), 200
 
 
@@ -252,7 +245,7 @@ def api_clients():
     sess = _session_for_metrics()
     if not sess:
         return jsonify({"total_clients": 0, "clients": []}), 200
-    ov = session_overview(sess)
+    ov = fl_service.session_overview(sess)
     return jsonify({"session_id": sess.session_id, "total_clients": len(ov["clients"]), "clients": ov["clients"]}), 200
 
 
@@ -263,14 +256,14 @@ def api_session_current():
     sess = None
     if cid and not request.args.get("session_id"):
         c = Client.query.filter_by(client_id=cid).first()       # a client's own page: its own training
-        sess = get_session(c.session_id) if c and c.session_id else None
-    return jsonify(session_overview(sess or _session_for_metrics(), cid)), 200
+        sess = fl_service.get_session(c.session_id) if c and c.session_id else None
+    return jsonify(fl_service.session_overview(sess or _session_for_metrics(), cid)), 200
 
 
 @app.route("/api/sessions/joinable", methods=["GET"])
 def api_sessions_joinable():
     """The training that is running right now (the training page shows 'join the running training')."""
-    return jsonify({"sessions": joinable_summary()}), 200
+    return jsonify({"sessions": fl_service.joinable_summary()}), 200
 
 
 @app.route("/api/sessions", methods=["GET"])
@@ -281,10 +274,10 @@ def api_sessions():
 
 @app.route("/api/sessions/<session_id>", methods=["GET"])
 def api_session_by_id(session_id):
-    sess = get_session(session_id)
+    sess = fl_service.get_session(session_id)
     if sess is None:
         raise not_found("Session not found", "session_not_found")
-    return jsonify(session_overview(sess)), 200
+    return jsonify(fl_service.session_overview(sess)), 200
 
 
 # ── rounds ───────────────────────────────────────────────────────────────
@@ -292,7 +285,7 @@ def api_session_by_id(session_id):
 @app.route("/api/rounds/current", methods=["GET"])
 @require_client
 def api_round_current():
-    return jsonify(current_round_view(g.client)), 200
+    return jsonify(fl_service.current_round_view(g.client)), 200
 
 
 @app.route("/api/rounds/submit", methods=["POST"])
@@ -302,7 +295,7 @@ def api_round_submit(round_number=None):
     data = json_body()
     if round_number is not None:
         data.setdefault("round", round_number)
-    result = submit_update(g.client, data, payload_bytes=request.content_length or 0)
+    result = fl_service.submit_update(g.client, data, payload_bytes=request.content_length or 0)
     return jsonify(result), 200
 
 
@@ -326,13 +319,13 @@ def api_model_architecture():
 @require_client
 def api_model_global():
     since = request.args.get("since")
-    return jsonify(global_model_payload(g.client.session_id, int(since) if since not in (None, "") else None)), 200
+    return jsonify(fl_service.global_model_payload(g.client.session_id, int(since) if since not in (None, "") else None)), 200
 
 
 @app.route("/api/dataset/shard", methods=["GET"])
 @require_client
 def api_dataset_shard():
-    return jsonify(client_shard_payload(g.client)), 200
+    return jsonify(fl_service.client_shard_payload(g.client)), 200
 
 
 # ── metrics, selection, export ───────────────────────────────────────────
@@ -442,7 +435,7 @@ def api_export_json():
     payload = {
         "export_time": iso(utcnow()),
         "session": sess.to_dict() if sess else None,
-        "model": model_info(),
+        "model": fl_service._model_info(),
         "rounds": [l.to_dict() for l in ExperimentLog.query.filter_by(session_id=sess.session_id).order_by(ExperimentLog.round_number)] if sess else [],
         "selection_log": [r.to_dict() for r in ClientSelectionLog.query.filter_by(session_id=sess.session_id).order_by(ClientSelectionLog.id)] if sess else [],
     }
@@ -473,7 +466,7 @@ def register_client():
     if "client_name" not in data:
         raise bad_request("client_name is required", "client_name")
     pref = data_service.PARTITION_TO_LANGUAGE.get(data.get("partition"))
-    result = join_session(
+    result = fl_service.join_session(
         {"partition_type": "language"},
         {"client_name": data["client_name"], "preferred_language": pref},
     )
@@ -501,29 +494,29 @@ def reset_clients():
 @app.route("/model/global", methods=["GET"])
 def get_global_model_legacy():
     """Legacy shape: weights as [{shape, data:[...]}] (fixes the old format mismatch)."""
-    sess = latest_session()
+    sess = fl_service.latest_session()
     if sess is None:
         w = model_spec.init_weights(DEFAULT_SEED)
         return jsonify({"version": 0, "round": 0, "architecture": model_spec.architecture(),
                         "weights": weight_codec.encode_weights_legacy(w)}), 200
-    payload = global_model_payload(sess.session_id)
+    payload = fl_service.global_model_payload(sess.session_id)
     ck_w = weight_codec.decode_weights(payload["weights"])
     payload["weights"] = weight_codec.encode_weights_legacy(ck_w)
     return jsonify(payload), 200
 
 
-DEFAULT_SEED = DEFAULT_CONFIG["seed"]
+DEFAULT_SEED = fl_service.DEFAULT_CONFIG["seed"]
 
 
 @app.route("/model/version", methods=["GET"])
 def get_model_version():
-    sess = latest_session()
+    sess = fl_service.latest_session()
     return jsonify({"version": sess.model_version if sess else 0}), 200
 
 
 @app.route("/global-model/ready", methods=["GET"])
 def check_model_ready():
-    sess = latest_session()
+    sess = fl_service.latest_session()
     return jsonify({"ready": True, "version": sess.model_version if sess else 0,
                     "round": sess.current_round if sess else 0, "has_weights": True}), 200
 
@@ -536,7 +529,7 @@ def legacy_submit():
     client = Client.query.filter_by(client_id=cid).first() if cid else None
     if client is None or client.status == "left":
         raise unauthorized("Unknown client_id - register first")
-    return jsonify(submit_update(client, data, payload_bytes=request.content_length or 0)), 200
+    return jsonify(fl_service.submit_update(client, data, payload_bytes=request.content_length or 0)), 200
 
 
 @app.route("/config/threshold", methods=["POST"])
@@ -560,7 +553,7 @@ def set_threshold():
 
 @app.route("/config/threshold", methods=["GET"])
 def get_threshold():
-    sess = latest_session()
+    sess = fl_service.latest_session()
     if sess:
         c = sess.config()
         return jsonify({"min_clients": c["min_participation_threshold"], "max_rounds": c["total_rounds"],
@@ -572,11 +565,11 @@ def get_threshold():
 @app.route("/aggregate/check", methods=["GET"])
 def check_aggregation():
     """Read-only status (the old version incremented the round on every GET)."""
-    sess = latest_session()
+    sess = fl_service.latest_session()
     if not sess:
         return jsonify({"can_aggregate": False, "connected_clients": 0, "min_required": 1, "current_round": 0}), 200
     c = sess.config()
-    live = len(live_clients(sess.session_id))
+    live = len(fl_service.live_clients(sess.session_id))
     return jsonify({"can_aggregate": live >= c["min_participation_threshold"], "connected_clients": live,
                     "min_required": c["min_participation_threshold"], "current_round": sess.current_round}), 200
 
@@ -596,15 +589,15 @@ def set_selection_count():
 
 @app.route("/select/clients", methods=["GET"])
 def select_clients():
-    sess = latest_session()
+    sess = fl_service.latest_session()
     if not sess:
         raise bad_request("No clients registered", code="no_clients")
-    rnd = latest_round(sess.session_id, sess.current_round) if sess.current_round else None
+    rnd = fl_service.latest_round(sess.session_id, sess.current_round) if sess.current_round else None
     ids = rnd.selected_list() if rnd else []
     clients = Client.query.filter(Client.client_id.in_(ids)).all() if ids else []
     return jsonify({"round": sess.current_round, "selected_count": len(clients),
                     "selected_clients": {c.client_id: c.to_dict() for c in clients},
-                    "total_available": len(live_clients(sess.session_id))}), 200
+                    "total_available": len(fl_service.live_clients(sess.session_id))}), 200
 
 
 @app.route("/select/history", methods=["GET"])
@@ -624,7 +617,7 @@ def get_selection_history():
 @app.route("/experiment/config", methods=["POST"])
 def set_experiment_config():
     data = json_body()
-    cfg = normalize_config(data)
+    cfg = fl_service.normalize_config(data)
     rec = ExperimentConfig(
         experiment_name=data.get("experiment_name", "kenyan_fl_experiment"),
         num_rounds=cfg["total_rounds"], num_clients=cfg["max_clients_per_round"],
@@ -640,7 +633,7 @@ def set_experiment_config():
 
 @app.route("/experiment/config", methods=["GET"])
 def get_experiment_config():
-    sess = latest_session()
+    sess = fl_service.latest_session()
     if sess:
         return jsonify(sess.config()), 200
     rec = ExperimentConfig.query.order_by(ExperimentConfig.created_at.desc()).first()

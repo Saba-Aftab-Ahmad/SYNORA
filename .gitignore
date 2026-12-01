@@ -8,3 +8,9 @@ data/checkpoints/
 data/logs/
 *.env
 migrations/
+
+venv/
+instance/
+*.db
+req_local.txt
+data/partitions/
