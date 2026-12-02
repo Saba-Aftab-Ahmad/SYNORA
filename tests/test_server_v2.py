@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from server import fl_service, model_spec, weight_codec
+from server import model_spec, weight_codec
 from server.coordination_server import app
 from server.database import db
 from server.models import Client, ClientUpdate, ExperimentSession, Round, utcnow

@@ -54,7 +54,7 @@ def test_dataset_info():
     assert "label_counts" in info
     assert info["total_samples"] > 0
 
-    print(f"PASS: Info generated correctly")
+    print("PASS: Info generated correctly")
     print(f"      Total: {info['total_samples']}")
     print(f"      Labels: {info['label_counts']}")
 
@@ -68,7 +68,7 @@ def test_validate_dataset():
     assert "valid" in report
     assert report["total_samples"] > 0
 
-    print(f"PASS: Validation report generated")
+    print("PASS: Validation report generated")
     print(f"      Valid: {report['valid']}")
     print(f"      Empty texts: {report['empty_texts']}")
 

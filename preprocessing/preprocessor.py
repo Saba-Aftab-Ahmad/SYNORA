@@ -16,7 +16,6 @@ Each client shard is saved as a JSON file ready to load in the browser.
 
 import json
 import re
-import os
 import numpy as np
 from pathlib import Path
 from typing import Optional
@@ -353,9 +352,9 @@ def validate_output(padded_samples: list[dict],
 
     print(f"✅ PASS: All {len(padded_samples)} samples validated.")
     print(f"✅ PASS: Uniform sequence length = {max_length}")
-    print(f"✅ PASS: No null values in output tensors")
-    print(f"✅ PASS: OOV tokens handled (mapped to index 1)")
-    print(f"✅ PASS: All labels are valid integers")
+    print("✅ PASS: No null values in output tensors")
+    print("✅ PASS: OOV tokens handled (mapped to index 1)")
+    print("✅ PASS: All labels are valid integers")
     return True
 
 

@@ -38,14 +38,14 @@ import secrets
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 import numpy as np
 from sqlalchemy import text
 
 from server import data_service, model_eval, model_spec, training_settings, weight_codec
-from server.api_errors import ApiError, bad_request, conflict, forbidden, not_found
+from server.api_errors import bad_request, conflict, forbidden, not_found
 from server.database import db
 from server.fedavg import fedavg_aggregate
 from server.models import (

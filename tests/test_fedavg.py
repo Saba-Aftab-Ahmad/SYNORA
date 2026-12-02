@@ -16,8 +16,6 @@ from server.fedavg import (
     fedavg_aggregate,
     compute_client_contributions,
     validate_weight_shapes,
-    aggregate_single_layer,
-    validate_global_model,
     check_convergence
 )
 from server.global_model import GlobalModel
@@ -63,7 +61,7 @@ def test_fedavg_two_client_reference():
     )
 
     print(
-        f"✅ PASS: FedAvg matches manual computation"
+        "✅ PASS: FedAvg matches manual computation"
     )
     print(f"   Expected: {expected}")
     print(f"   Got: {result[0]}")

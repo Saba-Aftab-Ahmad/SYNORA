@@ -75,7 +75,7 @@ def fedavg_aggregate(
     if total_samples == 0:
         raise ValueError("Total sample count is zero")
 
-    print(f"\nFedAvg Aggregation:")
+    print("\nFedAvg Aggregation:")
     print(f"  Clients: {len(client_ids)}")
     print(f"  Total samples: {total_samples}")
     print(f"  Layers to aggregate: {num_layers}")

@@ -156,7 +156,7 @@ def validate_partitions(partitions, original_dataset):
     # No duplicates means total assigned equals unique count
     # Since we assign by index slicing, duplicates cannot
     # occur structurally — validate by size consistency
-    no_duplicates = total_assigned == sum(len(p) for p in partitions.values())
+    _ = total_assigned == sum(len(p) for p in partitions.values())
 
     # Additional check: each client partition size is valid
     all_sizes_positive = all(len(p) > 0 for p in partitions.values())
