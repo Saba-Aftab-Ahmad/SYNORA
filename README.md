@@ -15,6 +15,8 @@
 
 **BSCS Final Year Project · Group S26CS061 · University of Central Punjab, Lahore**
 
+[GitHub](https://github.com/kashafkamran/Synora) · [Live website](https://frontend-synora-umber.vercel.app) · [Backend health check](https://synora-coordination-server.onrender.com/api/health)
+
 </div>
 
 ---
@@ -94,17 +96,19 @@ Embedding(5000 × 32) → Global Average Pooling → Dense(16, ReLU) → Dropout
 
 ## Results
 
-Result of a real run on the deployed system: **4 devices** in different browsers, each with a **different dataset partition**, **5 rounds each** (20 client rounds in total, 7 aggregations).
+Result of a real run on the deployed system: **5 devices** in different browsers, using a **mix of data partitions** (IID, Dirichlet and single-language), in total **67 client training rounds**, which the server combined into **20 global aggregations**.
 
 | Metric (global model, server-side validation on 900 unseen sentences) | Value |
 |---|---|
-| Global accuracy | **72.2 %** |
-| Macro F1 | **0.726** |
+| Global accuracy | **96.8 %** |
+| Macro F1 | **0.968** |
+| Client training rounds | **67** |
+| Global aggregations | **20** |
 | Raw sentences shared with the server | **0** |
 
-One of the four devices, tested per language on the server's held-out data after its round 5: Dholuo 96.7 %, Kalenjin 99.7 %, Kidawida 80.3 %.
+The validation set has 300 sentences per language, so accuracy and macro F1 are close to each other.
 
-Data distribution matters: with 4 devices on different partitions, the global accuracy ended 15.7 points below the first aggregation. Balancing client updates is the main direction for future work.
+Data distribution still matters: clients on skewed (non-IID) partitions pull the shared model in different directions, so accuracy can fluctuate between aggregations. Balancing client updates is the main direction for future work.
 
 ## Tech stack
 
@@ -277,7 +281,7 @@ Source: [thinkKenya/kenyan-low-resource-language-data](https://huggingface.co/da
 
 ## Privacy by design
 
-- Raw text, vocabulary and labels never leave the browser. Only model weights and numeric accuracy and loss values are uploaded.
+- Raw text never reaches the browser: the server tokenises the data and sends only integer token ids. A browser uploads only model weights and two numeric values (accuracy and loss).
 - A client-side privacy guard and a server-side check both reject payloads that contain anything else.
 - Training settings are decided by the server, so a client cannot change how it trains.
 - All traffic between the browser and a remote server uses HTTPS.
@@ -285,7 +289,7 @@ Source: [thinkKenya/kenyan-low-resource-language-data](https://huggingface.co/da
 ## Limitations and future work
 
 - The browser clients are simulated on shards of one public dataset, not real users' private text.
-- With clients on very different data partitions, accuracy can drop between aggregations. Balancing client updates (for example FedProx) is future work.
+- With clients on very different (non-IID) data partitions, accuracy can fluctuate between aggregations. Balancing client updates (for example FedProx) is future work.
 - The free hosting tier limits the number of live clients (a cap of 30) and the number of clients per round (10).
 - Planned: more languages, further tasks such as translation, and open-sourcing the toolkit.
 
@@ -295,7 +299,6 @@ Source: [thinkKenya/kenyan-low-resource-language-data](https://huggingface.co/da
 |---|---|
 | **9** Industry, Innovation and Infrastructure | A research tool for low-resource languages that runs in any browser (target 9.5) |
 | **10** Reduced Inequalities | Language technology for minority-language communities (target 10.2) |
-| **16** Peace, Justice and Strong Institutions | Privacy by design: raw text never leaves the device (target 16.10) |
 
 ## Team
 
